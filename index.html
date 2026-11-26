@@ -11,8 +11,13 @@
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   }
   canvas { display: block; width: 100vw; height: 100vh; }
+  #place {
+    position: fixed; top: 16px; width: 100%; text-align: center; padding: 0 16px; box-sizing: border-box;
+    font-size: clamp(13px, 3.2vw, 17px); color: #ffe4ee; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+    opacity: 0; transition: opacity 1.4s; pointer-events: none;
+  }
   #hint {
-    position: fixed; top: 18px; width: 100%; text-align: center;
+    position: fixed; bottom: 112px; width: 100%; text-align: center;
     font-size: 13px; color: #8a90a8; transition: opacity 1.5s; pointer-events: none;
   }
   #up {
@@ -49,6 +54,7 @@
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="place"></div>
 <div id="hint">hold &#9650; to walk</div>
 <button id="up" aria-label="walk forward">&#9650;</button>
 <div id="ask">
@@ -58,24 +64,52 @@
 <div id="fade"></div>
 <div id="again">tap for a new bouquet</div>
 <script>
-// URL options: ?msg=caption&from=Tevin&seed=123
+// URL options: ?to=izzy&from=Tevin&msg=caption&seed=123
 const params = new URLSearchParams(location.search);
-const MESSAGE = params.get("msg") ?? "wildflowers, made by hand, for izzy";
+const TO = params.get("to") ?? "izzy";
 const FROM = params.get("from") ?? "Tevin";
+const MESSAGE = params.get("msg") ?? `roses, made by hand, for ${TO}`;
 let seed = params.has("seed") ? parseInt(params.get("seed"), 10) : Math.floor(Math.random() * 1e6);
 
-const PETAL_PALETTES = [
+const PLACES = [
+  [0.00, 0.13, "new york city \u00b7 12:04 am"],
+  [0.25, 0.40, "lady liberty says hi"],
+  [0.46, 0.60, "2,789 miles... i'd walk every one for you"],
+  [0.65, 0.77, "the sun is coming up"],
+  [0.85, 1.01, `los angeles \u00b7 good morning, ${TO}`],
+];
+
+// [main, highlight, outer], swirl color
+const ROSE_PALETTES = [
+  [[205, 211, 218], 161],  // pink
+  [[199, 206, 213], 125],  // hot pink
+  [[160, 196, 203], 88],   // red
+  [[224, 225, 218], 168],  // blush
+];
+const PINK_PETALS = [
   [[213, 207, 201], 226],  // pink
+  [[218, 212, 206], 222],  // soft pink
+  [[205, 199, 163], 226],  // hot pink
+];
+const OTHER_PETALS = [
   [[117, 75, 33], 229],    // blue
-  [[183, 141, 99], 220],   // lavender / purple
-  [[214, 208, 202], 94],   // orange
+  [[183, 141, 99], 220],   // lavender
   [[227, 221, 178], 130],  // yellow
-  [[210, 204, 160], 226],  // red
+  [[214, 208, 202], 94],   // orange
 ];
 const DAISY_PALETTE = [[231, 255, 252], 220];
-const CLUSTER_PALETTES = [[219, 213, 177], [153, 111, 147], [229, 223, 230]];
+const CLUSTER_PALETTES = [[219, 213, 177], [218, 212, 225], [153, 111, 147], [229, 223, 230]];
 const STEM_GREENS = [22, 28, 34, 40, 64, 70];
 const SPARKLE_COLORS = [231, 229, 159, 120, 218, 189];
+
+// sky top, sky at horizon, ground, by walk progress
+const SKY = [
+  [0.00, "#0b0e1c", "#1a1e33", "#11141d"],
+  [0.35, "#101530", "#2a2448", "#13161f"],
+  [0.58, "#2a2052", "#a65a86", "#191a22"],
+  [0.76, "#5a6fb8", "#f19bb4", "#1b2420"],
+  [1.00, "#6aa6e6", "#ffd3e0", "#1d3122"],
+];
 
 // xterm-256 color number -> css color
 const colorCache = {};
@@ -90,6 +124,22 @@ function color(n) {
     css = `rgb(${s[Math.floor(i / 36)]},${s[Math.floor(i / 6) % 6]},${s[i % 6]})`;
   }
   return (colorCache[n] = css);
+}
+
+function mixHex(a, b, t) {
+  const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
+  const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
+  return `rgb(${pa.map((v, i) => Math.round(v + (pb[i] - v) * t)).join(",")})`;
+}
+
+function skyAt(p) {
+  for (let i = 1; i < SKY.length; i++) {
+    if (p <= SKY[i][0] || i === SKY.length - 1) {
+      const [p0, ...a] = SKY[i - 1], [p1, ...b] = SKY[i];
+      const t = clamp01((p - p0) / (p1 - p0));
+      return a.map((c, j) => mixHex(c, b[j], t));
+    }
+  }
 }
 
 function makeRng(a) {
@@ -113,7 +163,7 @@ function hash2(a, b) {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
-const clamp01 = (t) => Math.min(1, Math.max(0, t));
+function clamp01(t) { return Math.min(1, Math.max(0, t)); }
 const easeOut = (t) => 1 - Math.pow(1 - clamp01(t), 3);
 
 class Grid {
@@ -144,18 +194,24 @@ class Flower {
     this.stemColor = rng.choice(STEM_GREENS);
     this.leafAt = rng.random() < 0.45 ? rng.uniform(0.35, 0.7) : null;
     const roll = rng.random();
-    if (roll < 0.25) {
+    if (roll < 0.38) {
+      this.makeRose(rng);
+    } else if (roll < 0.5) {
       this.kind = "daisy";
       [this.colors, this.center] = DAISY_PALETTE;
       this.k = rng.choice([10, 12, 14]); this.base = 0.15; this.core = 0.3;
-    } else if (roll < 0.45) {
+    } else if (roll < 0.68) {
       this.kind = "cluster";
       this.colors = rng.choice(CLUSTER_PALETTES);
     } else {
       this.kind = "petal";
-      [this.colors, this.center] = rng.choice(PETAL_PALETTES);
+      [this.colors, this.center] = rng.choice(rng.random() < 0.6 ? PINK_PETALS : OTHER_PETALS);
       this.k = rng.choice([5, 5, 6, 8]); this.base = 0.45; this.core = 0.25;
     }
+  }
+  makeRose(rng) {
+    this.kind = "rose";
+    [this.colors, this.center] = rng.choice(ROSE_PALETTES);
   }
 }
 
@@ -193,6 +249,18 @@ function drawFlower(g, f, cx, cy, R, a = 1) {
         continue;
       }
       const th = Math.atan2(dy, dx);
+      if (f.kind === "rose") {
+        const edge = R * (0.82 + 0.18 * Math.abs(Math.cos(2.5 * th + f.rot)));
+        if (d > edge) continue;
+        let s = (d / R) * 2.4 - th / (Math.PI * 2) + f.rot;
+        s -= Math.floor(s);
+        const frac = d / edge;
+        if (s < 0.22 && frac < 0.95) g.put(x, y, dx < 0 ? "(" : ")", f.center, a);
+        else if (frac < 0.5) g.put(x, y, "@", f.colors[0], a);
+        else if (frac < 0.85) g.put(x, y, "@", f.colors[1], a);
+        else g.put(x, y, "*", f.colors[2], a);
+        continue;
+      }
       const edge = R * (f.base + (1 - f.base) * Math.abs(Math.cos(f.k * th / 2 + f.rot)));
       if (d <= R * f.core) {
         g.put(x, y, "@", f.center, a);
@@ -215,41 +283,191 @@ function makeSparkles(rng, w, maxY, n) {
   return out;
 }
 
-function drawSparkles(g, sparkles, t) {
+function drawSparkles(g, sparkles, t, a = 1) {
+  if (a <= 0) return;
   for (const [x, y, ph, sp, c] of sparkles) {
     const b = (Math.sin(t * sp + ph) + 1) / 2;
-    if (b > 0.93) g.put(x, y, "+", c);
-    else if (b > 0.75) g.put(x, y, "*", c);
-    else if (b > 0.5) g.put(x, y, ".", 240);
+    if (b > 0.93) g.put(x, y, "+", c, a);
+    else if (b > 0.75) g.put(x, y, "*", c, a);
+    else if (b > 0.5) g.put(x, y, ".", 240, a);
   }
 }
 
-// ---------------------------------------------------------------- garden walk
+function drawDisc(g, cx, cy, r, ch, c, a, rimCh, rimC) {
+  for (let y = Math.floor(cy - r); y <= cy + r; y++) {
+    for (let x = Math.floor(cx - 2 * r); x <= cx + 2 * r; x++) {
+      const d = Math.hypot((x - cx) / 2, y - cy);
+      if (d <= r) g.put(x, y, rimCh && d > r - 0.8 ? rimCh : ch, rimCh && d > r - 0.8 ? rimC : c, a);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- landmarks (pixel sprites)
+
+const STATUE = {
+  aspect: 2,
+  pal: { F: ["*", 214], T: ["|", 136], G: ["%#", 79], S: ["#=", 250] },
+  rows: [
+    "..........F..",
+    ".........FFF.",
+    "..........T..",
+    "..........G..",
+    "..........G..",
+    "..G.G.G...G..",
+    "...GGGGG..G..",
+    "...GGGGG.GG..",
+    "....GGG.GG...",
+    "...GGGGGGG...",
+    "..GGGGGG.....",
+    ".GGGGGGG.....",
+    ".GG.GGGG.....",
+    "...GGGGG.....",
+    "...GGGGG.....",
+    "...GGGGGG....",
+    "..GGGGGGG....",
+    "..GGGGGGGG...",
+    ".SSSSSSSSSS..",
+    "..SSSSSSSS...",
+    "..S.SSSS.S...",
+    "..SSSSSSSS...",
+    ".SSSSSSSSSS..",
+    "SSSSSSSSSSSS.",
+  ],
+};
+
+const PALM = {
+  aspect: 2,
+  pal: { P: ["%~", 35], T: ["#", 137] },
+  rows: [
+    "....PP...PP....",
+    "..PP..P.P..PP..",
+    ".P.....P.....P.",
+    "P...PPPPPPP...P",
+    "...P...T...P...",
+    "..P....T....P..",
+    ".......T.......",
+    "........T......",
+    "........T......",
+    "........T......",
+    ".......T.......",
+    ".......T.......",
+    "......T........",
+    "......T........",
+    "......T........",
+  ],
+};
+
+const LETTERS = {
+  H: ["#.#", "#.#", "###", "#.#", "#.#"],
+  O: ["###", "#.#", "#.#", "#.#", "###"],
+  L: ["#..", "#..", "#..", "#..", "###"],
+  Y: ["#.#", "#.#", ".#.", ".#.", ".#."],
+  W: ["#.#", "#.#", "#.#", "###", "#.#"],
+  D: ["##.", "#.#", "#.#", "#.#", "##."],
+};
+
+function makeHollywood() {
+  const word = "HOLLYWOOD", W = 51, H = 10, lx = 8, ly = 1;
+  const rows = [];
+  for (let y = 0; y < H; y++) {
+    let row = "";
+    for (let x = 0; x < W; x++) {
+      const li = Math.floor((x - lx) / 4), lc = (x - lx) % 4, lr = y - ly;
+      const isLetter = x >= lx && li < word.length && lc < 3 && lr >= 0 && lr < 5 &&
+        LETTERS[word[li]][lr][lc] === "#";
+      const hillTop = 3 + Math.pow((x - 25) / 25, 2) * 6;
+      row += isLetter ? "L" : y >= hillTop ? "h" : ".";
+    }
+    rows.push(row);
+  }
+  return { aspect: 1.5, pal: { L: ["\u2588", 231], h: ["\u2588\u2588\u2593", 58] }, rows };
+}
+const HOLLYWOOD = makeHollywood();
+
+function drawSprite(g, sp, sx, baseY, rows, a) {
+  const sh = sp.rows.length, sw = sp.rows[0].length;
+  let rpp = rows / sh, cpp = rpp * sp.aspect;
+  if (sw * cpp > g.w * 0.95) { cpp = g.w * 0.95 / sw; rpp = cpp / sp.aspect; }
+  const top = baseY - sh * rpp, left = sx - (sw * cpp) / 2;
+  const y0 = Math.max(0, Math.floor(top)), y1 = Math.min(g.h - 1, Math.floor(baseY));
+  const x0 = Math.max(0, Math.floor(left)), x1 = Math.min(g.w - 1, Math.ceil(left + sw * cpp));
+  for (let y = y0; y <= y1; y++) {
+    const py = Math.floor((y + 0.5 - top) / rpp);
+    if (py < 0 || py >= sh) continue;
+    const row = sp.rows[py];
+    for (let x = x0; x <= x1; x++) {
+      const px = Math.floor((x + 0.5 - left) / cpp);
+      if (px < 0 || px >= sw || row[px] === ".") continue;
+      const [chars, c] = sp.pal[row[px]];
+      g.put(x, y, chars[Math.floor(hash2(px, py) * chars.length)], c, a);
+    }
+  }
+}
+
+function drawBuilding(g, b, x0, x1, y0, y1, a, lights) {
+  const X0 = Math.max(0, Math.ceil(x0)), X1 = Math.min(g.w - 1, Math.floor(x1));
+  const Y0 = Math.max(0, Math.ceil(y0)), Y1 = Math.min(g.h - 1, Math.floor(y1));
+  for (let y = Y0; y <= Y1; y++) {
+    for (let x = X0; x <= X1; x++) {
+      const u = (x - x0) / (x1 - x0) * b.W, v = (y1 - y) / (y1 - y0) * b.H;
+      let ch = " ", c = 236, ca = a;
+      if (x === Math.ceil(x0) || x === Math.floor(x1)) { ch = "|"; c = 240; }
+      else if (y === Math.ceil(y0)) { ch = "_"; c = 240; }
+      else {
+        const wu = (u * 2.5) % 1, wv = (v * 3) % 1;
+        if (wu > 0.25 && wu < 0.75 && wv > 0.3 && wv < 0.8) {
+          const lit = hash2(Math.floor(u * 2.5) + b.id * 97, Math.floor(v * 3)) < 0.5 && lights > 0.05;
+          ch = lit ? "#" : "."; c = lit ? 222 : 239; ca = lit ? a * lights : a * 0.7;
+        }
+      }
+      g.put(x, y, ch, c, ca);
+    }
+  }
+  if (b.spire) {
+    const cx = Math.round((x0 + x1) / 2), sh = (y1 - y0) * 0.25;
+    for (let y = Math.floor(y0 - sh); y < y0; y++) g.put(cx, y, "|", 245, a);
+  }
+}
+
+// ---------------------------------------------------------------- the walk: NY -> LA
 
 class Garden {
   constructor(w, h, seed) {
     this.w = w; this.h = h;
     const rng = makeRng(seed + 1);
-    this.length = 60;
-    this.flowers = [];
+    const L = (this.length = 90);
+    this.objects = [];
+
     for (const side of [-1, 1]) {
       let z = 1.2;
-      while (z < this.length + 4) {
-        z += rng.uniform(0.2, 0.6);
+      while (z < L + 4) {
+        z += rng.uniform(0.2, 0.55);
         const f = new Flower(rng, 0, 0, 0);
-        f.X = side * (1.3 + Math.pow(rng.random(), 1.5) * 5);
-        f.Z = z;
-        f.s = rng.uniform(0.25, 0.75);
-        f.rw = rng.uniform(0.1, 0.2);
-        f.stem = true;
-        this.flowers.push(f);
+        Object.assign(f, {
+          type: "flower", X: side * (1.3 + Math.pow(rng.random(), 1.5) * 5), Z: z,
+          s: rng.uniform(0.25, 0.75), rw: rng.uniform(0.1, 0.2), stem: true,
+        });
+        this.objects.push(f);
+      }
+      for (let z = -3; z < 16; z += rng.uniform(1.5, 3)) {
+        this.objects.push({
+          type: "building", X: side * rng.uniform(5, 9), Z: z, W: rng.uniform(1.5, 3),
+          H: rng.uniform(2.5, 7), id: rng.int(10000), spire: rng.random() < 0.2,
+        });
+      }
+      for (let z = L * 0.66 + rng.uniform(0, 4); z < L + 1; z += rng.uniform(6, 9)) {
+        this.objects.push({ type: "sprite", sp: PALM, X: side * rng.uniform(3.5, 6), Z: z, H: rng.uniform(1.8, 2.4) });
       }
     }
-    const archZ = this.length + 2.5;
+    this.objects.push({ type: "sprite", sp: STATUE, X: -4.2, Z: L * 0.33, H: 4, fogMin: 0.35 });
+
+    const archZ = L + 2.5;
+    this.end = archZ - 1.2;
     const addArch = (X, s, rw) => {
       const f = new Flower(rng, 0, 0, 0);
-      Object.assign(f, { X, Z: archZ, s, rw, stem: false });
-      this.flowers.push(f);
+      f.makeRose(rng);
+      Object.assign(f, { type: "flower", X, Z: archZ, s, rw, stem: false });
+      this.objects.push(f);
     };
     for (let s = 0.05; s < 1.5; s += 0.12) {
       addArch(-1.25 + rng.uniform(-0.06, 0.06), s, rng.uniform(0.1, 0.16));
@@ -259,24 +477,46 @@ class Garden {
       const a = Math.PI * i / 16;
       addArch(Math.cos(a) * 1.25, 1.5 + Math.sin(a) * 0.6, rng.uniform(0.12, 0.18));
     }
+
     this.hz = Math.round(h * 0.32);
     this.sparkles = makeSparkles(rng, w, this.hz - 1, Math.max(12, Math.floor(w * this.hz / 70)));
+    this.clouds = Array.from({ length: 4 }, () => [rng.uniform(0, w), rng.uniform(1, this.hz * 0.6), rng.uniform(0.3, 0.8)]);
   }
 
   frame(t, cam) {
     const { w, h, hz } = this;
     const g = new Grid(w, h);
+    const p = clamp01(cam / this.length);
     const G = h - 1 - hz;
     const fx = Math.min(w * 0.32, G * 1.6);
     const bx = w / 2;
-    const fog = (dz) => Math.max(0.12, Math.min(1, 1.25 - dz / 22));
+    const fog = (dz, min = 0.12) => Math.max(min, Math.min(1, 1.25 - dz / 22));
+    const night = clamp01((0.55 - p) / 0.25);
+    const day = clamp01((p - 0.62) / 0.2);
+    g.sky = { hz, colors: skyAt(p) };
 
-    drawSparkles(g, this.sparkles, t);
-    const mx = Math.round(w * 0.8), my = Math.round(hz * 0.45), mr = Math.max(1.5, hz * 0.12);
-    for (let y = Math.floor(my - mr); y <= my + mr; y++) {
-      for (let x = Math.floor(mx - 2 * mr); x <= mx + 2 * mr; x++) {
-        if (Math.hypot((x - mx) / 2, y - my) <= mr) g.put(x, y, "@", 230, 0.85);
+    drawSparkles(g, this.sparkles, t, night);
+    const mr = Math.max(1.5, hz * 0.12);
+    const my = hz * 0.45 + p * hz * 1.1;
+    if (night > 0 && my + mr < hz) drawDisc(g, w * 0.8, my, mr, "@", 230, 0.85 * night);
+    if (p > 0.5) {
+      const rise = easeOut((p - 0.5) / 0.5);
+      const sy = hz - 1 - rise * hz * 0.55;
+      drawDisc(g, w * 0.22, sy, mr * 1.2, "@", 229, Math.min(1, rise * 2), "*", 214);
+    }
+    if (day > 0) {
+      for (const [cx0, cy, sp] of this.clouds) {
+        const cx = ((cx0 + t * sp) % (w + 20)) - 10;
+        g.text(Math.round(cx), Math.round(cy), "  .--.  ", 255, day * 0.9);
+        g.text(Math.round(cx), Math.round(cy) + 1, ".(    ).", 255, day * 0.9);
+        g.text(Math.round(cx), Math.round(cy) + 2, "(___.__)", 255, day * 0.9);
       }
+    }
+
+    const sign = clamp01((p - 0.72) / 0.15);
+    if (sign > 0) {
+      const cpp = Math.min(w * 0.62 / 35, 1.8);
+      drawSprite(g, HOLLYWOOD, bx, hz, HOLLYWOOD.rows.length * cpp / HOLLYWOOD.aspect, sign);
     }
 
     for (let x = 0; x < w; x++) {
@@ -296,28 +536,39 @@ class Garden {
           if (r < 0.3) g.put(x, y, r < 0.08 ? ":" : ".", r < 0.18 ? 180 : 144, a * 0.8);
         } else if (ax < 1.08) {
           if (r < 0.6) g.put(x, y, "o", 246, a);
-        } else {
-          if (r < 0.3) {
-            const ch = r < 0.1 ? "\"" : r < 0.2 ? "," : "'";
-            g.put(x, y, ch, STEM_GREENS[Math.floor(r * 20) % 4 + 1], a);
-          }
+        } else if (r < 0.3) {
+          const ch = r < 0.1 ? "\"" : r < 0.2 ? "," : "'";
+          g.put(x, y, ch, STEM_GREENS[Math.floor(r * 20) % 4 + 1], a);
         }
       }
     }
 
-    const visible = this.flowers
-      .map((f) => ({ f, dz: f.Z - cam }))
-      .filter(({ dz }) => dz > 0.35 && dz < 50)
-      .sort((p, q) => q.dz - p.dz);
-    for (const { f, dz } of visible) {
+    const visible = this.objects
+      .map((o) => ({ o, dz: o.Z - cam }))
+      .filter(({ o, dz }) => dz > 0.35 && dz < (o.maxDz ?? 50))
+      .sort((p1, p2) => p2.dz - p1.dz);
+    for (const { o, dz } of visible) {
+      const groundY = hz + G / dz;
+      let a = fog(dz, o.fogMin);
+      if (dz < 0.9) a *= (dz - 0.35) / 0.55;
+
+      if (o.type === "building") {
+        const x0 = bx + (o.X - o.W / 2) * fx / dz, x1 = bx + (o.X + o.W / 2) * fx / dz;
+        if (x1 < 0 || x0 > w) continue;
+        drawBuilding(g, o, x0, x1, hz + G * (1 - o.H) / dz, groundY, a, night);
+        continue;
+      }
+      if (o.type === "sprite") {
+        drawSprite(g, o.sp, bx + o.X * fx / dz, groundY, o.H * G / dz, a);
+        continue;
+      }
+
+      const f = o;
       const R = f.rw * G / dz;
       const sway = Math.sin(t * 1.1 + f.swayPhase) * R * 0.15;
       const sx = bx + f.X * fx / dz + sway;
       if (sx < -4 * R - 4 || sx > w + 4 * R + 4) continue;
-      const groundY = hz + G / dz;
       const headY = hz + G * (1 - f.s) / dz;
-      let a = fog(dz);
-      if (dz < 0.9) a *= (dz - 0.35) / 0.55;
       if (f.stem) {
         for (let y = Math.round(headY); y <= Math.round(groundY); y++) {
           g.put(sx + sway * (groundY - y) / Math.max(1, groundY - headY) - sway, y, "|", f.stemColor, a);
@@ -440,14 +691,27 @@ function layout() {
 }
 
 function paint(g) {
+  const W = window.innerWidth, H = window.innerHeight;
   ctx.globalAlpha = 1;
-  ctx.fillStyle = "#151824";
-  ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+  if (g.sky) {
+    const [top, horizon, ground] = g.sky.colors;
+    const hzPx = offY + (g.sky.hz + 0.5) * chH;
+    const grad = ctx.createLinearGradient(0, 0, 0, hzPx);
+    grad.addColorStop(0, top);
+    grad.addColorStop(1, horizon);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, hzPx);
+    ctx.fillStyle = ground;
+    ctx.fillRect(0, hzPx, W, H - hzPx);
+  } else {
+    ctx.fillStyle = "#151824";
+    ctx.fillRect(0, 0, W, H);
+  }
   ctx.font = `${fs}px ${FONT}`;
   ctx.textBaseline = "top";
   for (let i = 0; i < g.ch.length; i++) {
     const ch = g.ch[i];
-    if (ch === null) continue;
+    if (ch === null || ch === " ") continue;
     ctx.globalAlpha = g.alpha[i];
     ctx.fillStyle = color(g.col[i]);
     ctx.fillText(ch, offX + (i % g.w) * cw, offY + Math.floor(i / g.w) * chH);
@@ -463,6 +727,13 @@ function typeText(el, text, cps, done) {
     else if (done) done();
   };
   step();
+}
+
+function updatePlace(p) {
+  const el = $("place");
+  const hit = mode === "garden" ? PLACES.find(([a, b]) => p >= a && p < b) : null;
+  if (hit) el.textContent = hit[2];
+  el.style.opacity = hit ? 1 : 0;
 }
 
 function arrive() {
@@ -494,13 +765,15 @@ function frame(now) {
 
   if (mode === "garden" || mode === "ask") {
     if (mode === "garden") {
-      vel += ((holding ? 4.5 : 0) - vel) * Math.min(1, dt * (holding ? 2.5 : 4));
-      cam = Math.min(garden.length, cam + vel * dt);
+      vel += ((holding ? 5 : 0) - vel) * Math.min(1, dt * (holding ? 2.5 : 4));
+      cam = Math.min(garden.end, cam + vel * dt);
       if (cam > 1.5) $("hint").style.opacity = 0;
-      if (cam >= garden.length - 0.01) arrive();
+      if (cam >= garden.end - 0.01) arrive();
     }
+    updatePlace(cam / garden.length);
     paint(garden.frame(t, cam));
   } else {
+    updatePlace(1);
     const bt = (now - bouquetStart) / 1000;
     paint(bouquet.frame(bt));
     if (bt > 7) $("again").style.opacity = 1;
@@ -514,11 +787,12 @@ up.addEventListener("pointerdown", (e) => { e.preventDefault(); up.setPointerCap
 up.addEventListener("pointerup", () => hold(false));
 up.addEventListener("pointercancel", () => hold(false));
 up.addEventListener("contextmenu", (e) => e.preventDefault());
+const WALK_KEYS = ["ArrowUp", "w", "W", " "];
 window.addEventListener("keydown", (e) => {
-  if (e.key === "ArrowUp" || e.key === "w" || e.key === "W" || e.key === " ") { e.preventDefault(); hold(true); }
+  if (WALK_KEYS.includes(e.key)) { e.preventDefault(); hold(true); }
 });
 window.addEventListener("keyup", (e) => {
-  if (e.key === "ArrowUp" || e.key === "w" || e.key === "W" || e.key === " ") hold(false);
+  if (WALK_KEYS.includes(e.key)) hold(false);
 });
 window.addEventListener("blur", () => hold(false));
 
