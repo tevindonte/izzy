@@ -63,6 +63,7 @@
 </div>
 <div id="fade"></div>
 <div id="again">tap for a new bouquet</div>
+<script src="story.js"></script>
 <script>
 // URL options: ?to=izzy&from=Tevin&msg=caption&seed=123
 const params = new URLSearchParams(location.search);
@@ -748,12 +749,26 @@ function arrive() {
   }, 1200);
 }
 
+function startStory(sceneNum) {
+  mode = "story";
+  $("up").style.display = "none";
+  $("hint").style.display = "none";
+  $("ask").classList.remove("show");
+  Story.start({
+    to: TO, from: FROM, scene: sceneNum,
+    onEnd(answer) {
+      const caption = answer === 0 ? `${TO} & ${FROM.toLowerCase()} \u00b7 chapter two` : "take your time. i'll be right here.";
+      bouquet = new Bouquet(cols, rows, seed, caption);
+      bouquetStart = performance.now();
+      mode = "bouquet";
+    },
+  });
+}
+
 $("go").addEventListener("click", () => {
   $("fade").style.opacity = 1;
   setTimeout(() => {
-    mode = "bouquet";
-    bouquetStart = performance.now();
-    $("ask").classList.remove("show");
+    startStory(1);
     $("fade").style.opacity = 0;
   }, 1300);
 });
@@ -763,7 +778,9 @@ function frame(now) {
   last = now;
   const t = now / 1000;
 
-  if (mode === "garden" || mode === "ask") {
+  if (mode === "story") {
+    updatePlace(1);
+  } else if (mode === "garden" || mode === "ask") {
     if (mode === "garden") {
       vel += ((holding ? 5 : 0) - vel) * Math.min(1, dt * (holding ? 2.5 : 4));
       cam = Math.min(garden.end, cam + vel * dt);
@@ -810,6 +827,7 @@ if (mode === "bouquet") {
 }
 layout();
 requestAnimationFrame(frame);
+if (params.has("story")) startStory(parseInt(params.get("story"), 10) || 1);
 </script>
 </body>
 </html>
