@@ -587,9 +587,41 @@ class Garden {
 
 // ---------------------------------------------------------------- bouquet
 
+const FIREWORK_COLORS = [213, 219, 227, 159, 231, 205, 117, 226, 211];
+
+function drawFireworks(g, t, start) {
+  const every = 0.6, w = g.w, h = g.h;
+  const last = Math.floor((t - start) / every);
+  for (let k = Math.max(0, last - 5); k <= last; k++) {
+    const a = t - (start + k * every);
+    if (a < 0) continue;
+    const x = Math.round(w * (0.06 + hash2(k, 1) * 0.88));
+    const y = Math.round(2 + hash2(k, 2) * h * 0.32);
+    const c = FIREWORK_COLORS[Math.floor(hash2(k, 3) * FIREWORK_COLORS.length)];
+    if (a < 0.7) {
+      const yy = (h - 1) + (y - (h - 1)) * easeOut(a / 0.7);
+      g.put(x, yy, "^", 230);
+      g.put(x, yy + 1, ".", 244, 0.7);
+      continue;
+    }
+    const e = a - 0.7;
+    if (e > 2.4) continue;
+    const size = 5 + hash2(k, 4) * 5;
+    const r = size * (1 - Math.exp(-3 * e));
+    const alpha = Math.max(0, 1 - e / 2.4);
+    if (e < 0.15) g.text(x - 1, y, "\\|/", 231);
+    const n = 22;
+    for (let i = 0; i < n; i++) {
+      const th = (i / n) * Math.PI * 2;
+      const ch = e < 0.6 ? "*" : e < 1.4 ? "+" : ".";
+      g.put(x + Math.cos(th) * r * 2, y + Math.sin(th) * r + 0.8 * e * e, ch, i % 3 ? c : 231, alpha);
+    }
+  }
+}
+
 class Bouquet {
-  constructor(w, h, seed, message) {
-    this.w = w; this.h = h; this.message = message;
+  constructor(w, h, seed, message, { rosesOnly = false, fireworks = false } = {}) {
+    this.w = w; this.h = h; this.message = message; this.fireworks = fireworks;
     const rng = makeRng(seed);
     this.bx = Math.floor(w / 2);
     const rx = Math.min(w * (w < 100 ? 0.46 : 0.42), h * 1.3);
@@ -612,7 +644,11 @@ class Bouquet {
       const ok = this.flowers.every(
         (o) => Math.hypot((cx - o.cx) / 2, cy - o.cy) > (fr + o.r) * 0.8
       );
-      if (ok) this.flowers.push(new Flower(rng, cx, cy, fr));
+      if (ok) {
+        const f = new Flower(rng, cx, cy, fr);
+        if (rosesOnly) f.makeRose(rng);
+        this.flowers.push(f);
+      }
     }
 
     this.flowers.sort((a, b) => a.cy - b.cy);
@@ -628,6 +664,7 @@ class Bouquet {
     const bx = this.bx, ty = this.tieY;
 
     if (t > 1.5) drawSparkles(g, this.sparkles, t);
+    if (this.fireworks) drawFireworks(g, t, 1.2);
 
     for (const f of this.flowers) {
       const sway = t > 3 ? Math.sin(t * 0.9 + f.swayPhase) * 0.7 : 0;
@@ -672,6 +709,11 @@ const FONT = "Menlo, Consolas, 'Courier New', monospace";
 
 let mode = params.has("skip") ? "bouquet" : "garden";  // garden -> ask -> bouquet
 let garden, bouquet, cols, rows, cw, chH, fs, offX, offY;
+let bouquetMsg = MESSAGE, bouquetOpts = {};
+if (params.has("yes")) {
+  bouquetMsg = `${TO} & ${FROM.toLowerCase()} \u00b7 chapter two`;
+  bouquetOpts = { rosesOnly: true, fireworks: true };
+}
 let cam = 0, vel = 0, holding = false, last = performance.now(), bouquetStart = 0;
 
 function layout() {
@@ -688,7 +730,7 @@ function layout() {
   offX = (W - cols * cw) / 2;
   offY = (H - rows * chH) / 2;
   garden = new Garden(cols, rows, seed);
-  bouquet = new Bouquet(cols, rows, seed, MESSAGE);
+  bouquet = new Bouquet(cols, rows, seed, bouquetMsg, bouquetOpts);
 }
 
 function paint(g) {
@@ -757,8 +799,9 @@ function startStory(sceneNum) {
   Story.start({
     to: TO, from: FROM, scene: sceneNum,
     onEnd(answer) {
-      const caption = answer === 0 ? `${TO} & ${FROM.toLowerCase()} \u00b7 chapter two` : "take your time. i'll be right here.";
-      bouquet = new Bouquet(cols, rows, seed, caption);
+      bouquetMsg = answer === 0 ? `${TO} & ${FROM.toLowerCase()} \u00b7 chapter two` : "take your time. i'll be right here.";
+      bouquetOpts = { rosesOnly: true, fireworks: answer === 0 };
+      bouquet = new Bouquet(cols, rows, seed, bouquetMsg, bouquetOpts);
       bouquetStart = performance.now();
       mode = "bouquet";
     },
@@ -816,7 +859,7 @@ window.addEventListener("blur", () => hold(false));
 canvas.addEventListener("click", () => {
   if (mode !== "bouquet") return;
   seed = Math.floor(Math.random() * 1e6);
-  bouquet = new Bouquet(cols, rows, seed, MESSAGE);
+  bouquet = new Bouquet(cols, rows, seed, bouquetMsg, bouquetOpts);
   bouquetStart = performance.now();
 });
 

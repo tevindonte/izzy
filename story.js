@@ -177,6 +177,12 @@ let cam = { x: 0, y: 0 }, camFollow = null;
 let time = 0, last = 0, running = false;
 let waiters = [], tweens = [], hearts = [], petals = [];
 let onAdvance = null, chooser = null;
+let goalText = null, goalPos = null;
+
+function setGoal(text, pos) {
+  goalText = text; goalPos = pos;
+  if (text) els.shint.textContent = text;
+}
 let FRAMES, GLOW;
 let els = {};
 
@@ -714,8 +720,15 @@ const CSS = `
 #spad .up { left: 74px; top: 0; } #spad .down { left: 74px; top: 98px; }
 #spad .left { left: 20px; top: 49px; } #spad .right { left: 128px; top: 49px; }
 #spad .a { right: 28px; top: 40px; width: 70px; height: 70px; border-radius: 50%; background: #ff87af; color: #fff; font-weight: bold; }
-#skeys { position: absolute; top: 10px; right: 14px; color: rgba(255,255,255,0.55); font-size: 12px; }
-#story.touch #skeys { display: none; }
+#skeys { position: absolute; bottom: 8px; left: 0; right: 0; text-align: center; color: rgba(255,255,255,0.6); font-size: 12px; display: none; }
+#story.keys #skeys { display: block; }
+#spad { transition: opacity 0.4s; }
+#spad.idle [data-d] { opacity: 0.35; }
+#spad:not(.idle) [data-d] { animation: spulse 1.6s infinite; }
+@keyframes spulse { 50% { box-shadow: 0 0 0 5px rgba(255,135,175,0.45); } }
+#shint { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); background: #ff87af; color: #fff;
+  font-weight: bold; font-size: clamp(14px, 3.8vw, 17px); padding: 8px 16px; border-radius: 999px; border: 3px solid #3b3552;
+  white-space: nowrap; opacity: 0; transition: opacity 0.6s; pointer-events: none; }
 `;
 
 function buildUI() {
@@ -735,13 +748,15 @@ function buildUI() {
       <button class="left" data-d="left">&#9664;</button><button class="right" data-d="right">&#9654;</button>
       <button class="a">A</button>
     </div>
-    <div id="skeys">arrow keys to move &middot; space to talk</div>
+    <div id="shint"></div>
+    <div id="skeys">or use the arrow keys &middot; space to talk</div>
     <div id="sfade"></div>`;
   document.body.appendChild(root);
-  if (matchMedia("(pointer: coarse)").matches) root.classList.add("touch");
+  root.classList.add("touch");
+  if (!matchMedia("(pointer: coarse)").matches) root.classList.add("keys");
   canvas = root.querySelector("canvas");
   c2 = canvas.getContext("2d");
-  for (const id of ["sdlg", "sname", "stext", "sarrow", "schoice", "sitem", "sitemtext", "stitle", "sfade"]) els[id] = root.querySelector("#" + id);
+  for (const id of ["sdlg", "sname", "stext", "sarrow", "schoice", "sitem", "sitemtext", "stitle", "sfade", "shint", "spad"]) els[id] = root.querySelector("#" + id);
 
   root.querySelectorAll("#spad [data-d]").forEach((b) => {
     const d = b.dataset.d;
@@ -939,6 +954,9 @@ function snapCam() {
 
 function update(dt) {
   if (control && player && !player.moving && held && !onAdvance && !chooser) step(player, held);
+  const free = control && !onAdvance && !chooser;
+  els.shint.style.opacity = free && goalText ? 1 : 0;
+  els.spad.classList.toggle("idle", !free);
 
   for (const e of ents) {
     if (!e.moving) continue;
@@ -999,6 +1017,13 @@ function render() {
   list.sort((a, b) => a.y - b.y).forEach((d) => d.f());
 
   if (scene.paintFront) scene.paintFront();
+  if (control && goalPos && !onAdvance) {
+    const p = goalPos();
+    const x = Math.round(p.x), y = Math.round(p.y + Math.sin(time * 6) * 2);
+    R("#3b3552", x - 4, y - 1, 9, 1);
+    R("#ff4f8b", x - 3, y, 7, 2); R("#ff4f8b", x - 2, y + 2, 5, 1); R("#ff4f8b", x - 1, y + 3, 3, 1); R("#ff4f8b", x, y + 4, 1, 1);
+    R("#ffd0e0", x - 2, y, 2, 1);
+  }
   for (const h of hearts) {
     const a = Math.min(1, h.life);
     c2.globalAlpha = a;
@@ -1057,10 +1082,12 @@ async function scene1() {
   izzy.visible = true;
   camFollow = center(izzy);
   await sleep(1000);
-  await say("", `${opts.fromName} is waiting by the water...`);
+  await say("", `${opts.fromName} is waiting by the water... Use the arrow buttons to walk up to him.`);
+  setGoal(`Walk up to ${opts.fromName}`, () => ({ x: tevin.px + 8, y: tevin.py - 12 }));
   control = true;
   await waitFor(() => near(izzy, tevin));
   control = false;
+  setGoal(null, null);
 
   const spot = izzy.tx > tevin.tx && passable(13, 8, izzy) ? [13, 8] : [11, 8];
   await walkTo(izzy, spot[0], spot[1]);
@@ -1098,10 +1125,12 @@ async function scene2() {
   izzy.visible = true;
   camFollow = center(izzy);
   await sleep(400);
-  await say("", "(Maybe she should head outside.)");
+  await say("", "(Maybe she should head outside.) Walk to the door at the bottom of the room.");
+  setGoal("Head out the door", () => ({ x: 7 * T, y: 10 * T - 4 }));
   control = true;
   await waitFor(() => izzy.ty === 10 && !izzy.moving);
   control = false;
+  setGoal(null, null);
   await fade("#000000", 1300);
   await sleep(400);
 }
@@ -1114,9 +1143,11 @@ async function scene3() {
   snapCam();
   await unfade(1600);
   await say("", "Someone is waiting under the flower arch...");
+  setGoal("Walk to the flower arch", () => ({ x: tevin.px + 8, y: tevin.py - 12 }));
   control = true;
   await waitFor(() => near(izzy, tevin));
   control = false;
+  setGoal(null, null);
   await walkTo(izzy, 11, 4);
   izzy.dir = "up";
   tevin.dir = "down";
