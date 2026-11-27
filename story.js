@@ -177,14 +177,15 @@ let cam = { x: 0, y: 0 }, camFollow = null;
 let time = 0, last = 0, running = false;
 let waiters = [], tweens = [], hearts = [], petals = [];
 let onAdvance = null, chooser = null;
-let goalText = null, goalPos = null;
-
-function setGoal(text, pos) {
-  goalText = text; goalPos = pos;
-  if (text) els.shint.textContent = text;
-}
 let FRAMES, GLOW;
 let els = {};
+let marker = null, fw = null;
+
+const TOUCH = /[?&]touch=1/.test(location.search) ||
+  matchMedia("(pointer: coarse)").matches ||
+  (navigator.maxTouchPoints > 0 && matchMedia("(hover: none)").matches);
+const MOVE_HINT = TOUCH ? "(Use the arrow buttons to walk. Tap A to talk.)" : "(Use the arrow keys to walk. Space to talk.)";
+const FW_COLORS = ["#ff87af", "#ffd36b", "#ffffff", "#ff4f8b", "#9fd8ff", "#c7a0ff", "#ffb37a"];
 
 function R(c, x, y, w, h) { c2.fillStyle = c; c2.fillRect(x, y, w, h); }
 function disc(cx, cy, r, c) {
@@ -713,22 +714,21 @@ const CSS = `
 #stitle { position: absolute; top: 34%; width: 100%; text-align: center; color: #fff; letter-spacing: 3px;
   font-size: clamp(16px, 4.5vw, 24px); text-shadow: 0 2px 10px #000; opacity: 0; transition: opacity 1.2s; pointer-events: none; }
 #sfade { position: absolute; inset: 0; background: #000; opacity: 1; pointer-events: none; }
-#spad { position: absolute; bottom: 22px; left: 0; right: 0; height: 150px; display: none; pointer-events: none; }
+#spad { position: absolute; bottom: calc(22px + env(safe-area-inset-bottom, 0px)); left: 0; right: 0; height: 150px;
+  display: none; pointer-events: none; opacity: 0.55; transition: opacity 0.4s; }
 #story.touch #spad { display: block; }
-#spad button { position: absolute; pointer-events: auto; border: 3px solid #3b3552; background: rgba(255,253,248,0.85);
-  color: #3b3552; font-size: 20px; border-radius: 10px; width: 52px; height: 52px; touch-action: none; }
+#spad.go { opacity: 1; }
+#spad.go [data-d] { animation: sglow 1.2s infinite; }
+@keyframes sglow { 50% { box-shadow: 0 0 0 4px rgba(255,135,175,0.75); } }
+#spad button { position: absolute; pointer-events: auto; border: 3px solid #3b3552; background: rgba(255,253,248,0.9);
+  color: #3b3552; font-size: 20px; border-radius: 10px; width: 52px; height: 52px; touch-action: none;
+  -webkit-tap-highlight-color: transparent; }
+#spad button:active, #spad button.down-held { background: #ffd0e0; }
 #spad .up { left: 74px; top: 0; } #spad .down { left: 74px; top: 98px; }
 #spad .left { left: 20px; top: 49px; } #spad .right { left: 128px; top: 49px; }
 #spad .a { right: 28px; top: 40px; width: 70px; height: 70px; border-radius: 50%; background: #ff87af; color: #fff; font-weight: bold; }
-#skeys { position: absolute; bottom: 8px; left: 0; right: 0; text-align: center; color: rgba(255,255,255,0.6); font-size: 12px; display: none; }
-#story.keys #skeys { display: block; }
-#spad { transition: opacity 0.4s; }
-#spad.idle [data-d] { opacity: 0.35; }
-#spad:not(.idle) [data-d] { animation: spulse 1.6s infinite; }
-@keyframes spulse { 50% { box-shadow: 0 0 0 5px rgba(255,135,175,0.45); } }
-#shint { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); background: #ff87af; color: #fff;
-  font-weight: bold; font-size: clamp(14px, 3.8vw, 17px); padding: 8px 16px; border-radius: 999px; border: 3px solid #3b3552;
-  white-space: nowrap; opacity: 0; transition: opacity 0.6s; pointer-events: none; }
+#skeys { position: absolute; top: 10px; right: 14px; color: rgba(255,255,255,0.55); font-size: 12px; }
+#story.touch #skeys { display: none; }
 `;
 
 function buildUI() {
@@ -748,15 +748,14 @@ function buildUI() {
       <button class="left" data-d="left">&#9664;</button><button class="right" data-d="right">&#9654;</button>
       <button class="a">A</button>
     </div>
-    <div id="shint"></div>
-    <div id="skeys">or use the arrow keys &middot; space to talk</div>
+    <div id="skeys">arrow keys to move &middot; space to talk</div>
     <div id="sfade"></div>`;
   document.body.appendChild(root);
-  root.classList.add("touch");
-  if (!matchMedia("(pointer: coarse)").matches) root.classList.add("keys");
+  if (TOUCH) root.classList.add("touch");
+  els.spad = root.querySelector("#spad");
   canvas = root.querySelector("canvas");
   c2 = canvas.getContext("2d");
-  for (const id of ["sdlg", "sname", "stext", "sarrow", "schoice", "sitem", "sitemtext", "stitle", "sfade", "shint", "spad"]) els[id] = root.querySelector("#" + id);
+  for (const id of ["sdlg", "sname", "stext", "sarrow", "schoice", "sitem", "sitemtext", "stitle", "sfade"]) els[id] = root.querySelector("#" + id);
 
   root.querySelectorAll("#spad [data-d]").forEach((b) => {
     const d = b.dataset.d;
@@ -931,10 +930,10 @@ function interact() {
   const tile = (scene.grid[fy] || [])[fx];
   const lines = obj ? obj.talk : scene.tileTalk && scene.tileTalk[tile];
   if (!lines) return;
-  control = false;
+  setControl(false);
   (async () => {
     for (const l of lines) await say("", l);
-    control = true;
+    setControl(true);
   })();
 }
 
@@ -945,6 +944,8 @@ function setScene(s) {
   ents = [];
   hearts = [];
   petals = [];
+  marker = null;
+  fw = null;
   scene.blocked = new Set(scene.objects.flatMap((o) => o.solidTiles.map(([a, b]) => a + "," + b)));
 }
 
@@ -952,11 +953,60 @@ function snapCam() {
   if (camFollow) { const p = camFollow(); cam.x = p.x; cam.y = p.y; }
 }
 
+function setControl(on) {
+  control = on;
+  if (els.spad) els.spad.classList.toggle("go", on);
+}
+
+function updateFireworks(dt) {
+  if (!fw) return;
+  fw.dark = Math.min(0.5, fw.dark + dt * 0.25);
+  fw.next -= dt;
+  if (fw.on && fw.next <= 0) {
+    fw.next = 0.35 + Math.random() * 0.5;
+    fw.rockets.push({ x: W * (0.12 + Math.random() * 0.76), y: H - padH, vy: -(150 + Math.random() * 70), top: H * (0.1 + Math.random() * 0.3), c: FW_COLORS[Math.floor(Math.random() * FW_COLORS.length)] });
+  }
+  fw.rockets = fw.rockets.filter((r) => {
+    r.y += r.vy * dt;
+    fw.sparks.push({ x: r.x, y: r.y + 2, vx: 0, vy: 0, life: 0.3, max: 0.3, c: "#ffe3a0" });
+    if (r.y > r.top) return true;
+    const n = 40, c2nd = FW_COLORS[Math.floor(Math.random() * FW_COLORS.length)];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2, sp = 45 + Math.random() * 30;
+      fw.sparks.push({ x: r.x, y: r.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1.4 + Math.random() * 0.6, max: 2, c: i % 3 ? r.c : c2nd });
+    }
+    return false;
+  });
+  fw.sparks = fw.sparks.filter((s) => {
+    s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 38 * dt; s.vx *= 0.985;
+    s.life -= dt;
+    return s.life > 0;
+  });
+}
+
+function drawFireworks() {
+  if (!fw) return;
+  c2.fillStyle = `rgba(16,10,40,${fw.dark})`;
+  c2.fillRect(0, 0, W, H);
+  for (const r of fw.rockets) R("#fff3c0", Math.round(r.x), Math.round(r.y), 1, 2);
+  for (const s of fw.sparks) {
+    c2.globalAlpha = Math.min(1, s.life / (s.max * 0.5));
+    R(s.c, Math.round(s.x), Math.round(s.y), s.max > 1 && s.life > 1 ? 2 : 1, s.max > 1 && s.life > 1 ? 2 : 1);
+  }
+  c2.globalAlpha = 1;
+}
+
+function drawMarker() {
+  if (!marker) return;
+  const { x, y } = marker();
+  const bx = Math.round(x) - 3, by = Math.round(y) - 12 + Math.round(Math.sin(time * 5) * 2);
+  R("#3b3552", bx - 1, by - 1, 9, 5); R("#3b3552", bx, by + 4, 7, 2); R("#3b3552", bx + 1, by + 6, 5, 2); R("#3b3552", bx + 2, by + 8, 3, 1);
+  R("#ff87af", bx, by, 7, 4); R("#ff87af", bx + 1, by + 4, 5, 2); R("#ff87af", bx + 2, by + 6, 3, 2); R("#ffd0e0", bx + 1, by, 2, 2);
+}
+
 function update(dt) {
   if (control && player && !player.moving && held && !onAdvance && !chooser) step(player, held);
-  const free = control && !onAdvance && !chooser;
-  els.shint.style.opacity = free && goalText ? 1 : 0;
-  els.spad.classList.toggle("idle", !free);
+  updateFireworks(dt);
 
   for (const e of ents) {
     if (!e.moving) continue;
@@ -1017,13 +1067,7 @@ function render() {
   list.sort((a, b) => a.y - b.y).forEach((d) => d.f());
 
   if (scene.paintFront) scene.paintFront();
-  if (control && goalPos && !onAdvance) {
-    const p = goalPos();
-    const x = Math.round(p.x), y = Math.round(p.y + Math.sin(time * 6) * 2);
-    R("#3b3552", x - 4, y - 1, 9, 1);
-    R("#ff4f8b", x - 3, y, 7, 2); R("#ff4f8b", x - 2, y + 2, 5, 1); R("#ff4f8b", x - 1, y + 3, 3, 1); R("#ff4f8b", x, y + 4, 1, 1);
-    R("#ffd0e0", x - 2, y, 2, 1);
-  }
+  drawMarker();
   for (const h of hearts) {
     const a = Math.min(1, h.life);
     c2.globalAlpha = a;
@@ -1036,6 +1080,7 @@ function render() {
 
   if (scene.overlay) scene.overlay(ox, oy);
   for (const p of petals) R(p.c, Math.round(p.x), Math.round(p.y), 2, 2);
+  drawFireworks();
 }
 
 function loop(now) {
@@ -1082,12 +1127,13 @@ async function scene1() {
   izzy.visible = true;
   camFollow = center(izzy);
   await sleep(1000);
-  await say("", `${opts.fromName} is waiting by the water... Use the arrow buttons to walk up to him.`);
-  setGoal(`Walk up to ${opts.fromName}`, () => ({ x: tevin.px + 8, y: tevin.py - 12 }));
-  control = true;
+  await say("", `${opts.fromName} is waiting by the water... go meet him!`);
+  marker = () => ({ x: tevin.px + 8, y: tevin.py - 2 });
+  await say("", MOVE_HINT);
+  setControl(true);
   await waitFor(() => near(izzy, tevin));
-  control = false;
-  setGoal(null, null);
+  setControl(false);
+  marker = null;
 
   const spot = izzy.tx > tevin.tx && passable(13, 8, izzy) ? [13, 8] : [11, 8];
   await walkTo(izzy, spot[0], spot[1]);
@@ -1125,12 +1171,13 @@ async function scene2() {
   izzy.visible = true;
   camFollow = center(izzy);
   await sleep(400);
-  await say("", "(Maybe she should head outside.) Walk to the door at the bottom of the room.");
-  setGoal("Head out the door", () => ({ x: 7 * T, y: 10 * T - 4 }));
-  control = true;
+  await say("", "(Maybe she should head outside.)");
+  marker = () => ({ x: 7 * T, y: 10 * T + 2 });
+  await say("", `Walk to the front door. ${MOVE_HINT}`);
+  setControl(true);
   await waitFor(() => izzy.ty === 10 && !izzy.moving);
-  control = false;
-  setGoal(null, null);
+  setControl(false);
+  marker = null;
   await fade("#000000", 1300);
   await sleep(400);
 }
@@ -1143,11 +1190,12 @@ async function scene3() {
   snapCam();
   await unfade(1600);
   await say("", "Someone is waiting under the flower arch...");
-  setGoal("Walk to the flower arch", () => ({ x: tevin.px + 8, y: tevin.py - 12 }));
-  control = true;
+  marker = () => ({ x: tevin.px + 8, y: tevin.py - 2 });
+  await say("", `Walk up the path to him. ${MOVE_HINT}`);
+  setControl(true);
   await waitFor(() => near(izzy, tevin));
-  control = false;
-  setGoal(null, null);
+  setControl(false);
+  marker = null;
   await walkTo(izzy, 11, 4);
   izzy.dir = "up";
   tevin.dir = "down";
@@ -1166,8 +1214,11 @@ async function scene3() {
     for (let i = 0; i < 26; i++) {
       hearts.push({ x: 11 * T + 8 + (Math.random() - 0.5) * 40, y: 4 * T + Math.random() * 10, vy: 12 + Math.random() * 18, ph: Math.random() * 6, life: 2 + Math.random() * 2.5 });
     }
+    fw = { on: true, dark: 0, next: 0.2, rockets: [], sparks: [] };
     await say("", `${opts.fromName} puts the necklace on ${opts.toName}.`);
-    await sleep(2800);
+    await sleep(6500);
+    fw.on = false;
+    await sleep(1500);
   } else {
     await say(opts.FROM, "Take your time. I'll be right here.");
     await sleep(800);
