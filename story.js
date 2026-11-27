@@ -9,7 +9,7 @@ const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 // Edit these to change how the two characters look.
 const LOOKS = {
   tevin: { o: "#1b1a2b", H: "#1e1512", S: "#9a6142", E: "#1b1a2b", T: "#2f3b59", B: "#33333d", K: "#1a1a20" },
-  izzy:  { o: "#1b1a2b", H: "#4a2c22", S: "#f0c49a", E: "#1b1a2b", T: "#ff8fb1", B: "#6d5a9e", K: "#c95a7a" },
+  izzy:  { o: "#1b1a2b", H: "#2a1a14", S: "#a06844", E: "#1b1a2b", T: "#ff8fb1", B: "#6d5a9e", K: "#c95a7a" },
 };
 
 const SPRITES = {
@@ -354,7 +354,8 @@ function buildRoosevelt() {
     R("#b3342f", x + 2, y + 18, 60, 3);
     R("#5b4a5a", x, y + 8, 64, 12); R("#6d5a6a", x + 4, y + 3, 56, 6); R("#4a3a48", x + 28, y - 4, 8, 8);
     for (const wx of [8, 22, 42]) { R("#ffe39a", x + wx, y + 27, 10, 8); R("#d9b866", x + wx, y + 31, 10, 1); }
-    R("#3a2f36", x + 18, y + 46, 12, 16); R("#ffd98a", x + 19, y + 47, 10, 3);
+    if (s.doorOpen) { R("#ffe9b0", x + 18, y + 46, 12, 16); R("#ffd27a", x + 18, y + 58, 12, 4); }
+    else { R("#3a2f36", x + 18, y + 46, 12, 16); R("#ffd98a", x + 19, y + 47, 10, 3); R("#5a4a52", x + 23, y + 48, 1, 14); }
     R("#ffffff", x + 36, y + 44, 18, 7); R("#b3342f", x + 38, y + 46, 14, 3);
   } });
   s.lights.push([19 * T + 13, 4 * T + 31, 30], [19 * T + 47, 4 * T + 31, 30], [19 * T + 24, 4 * T + 49, 24]);
@@ -1026,17 +1027,29 @@ function loop(now) {
 
 async function scene1() {
   setScene(buildRoosevelt());
-  const tevin = addChar("tevin", 20, 8, "down", false);
+  const tevin = addChar("tevin", 20, 7, "down", false);
   const izzy = (player = addChar("izzy", 11, 14, "up", false));
   camFollow = () => { const [x, y] = scene.tramPos(scene.tram); return { x, y: y + 40 }; };
   snapCam();
   await unfade(1400);
   await title("roosevelt island \u00b7 6:47 pm", 2400);
-  await tween(5000, (k) => { scene.tram = smooth(k); });
-  await sleep(500);
+  await Promise.all([
+    tween(6000, (k) => { scene.tram = smooth(k); }),
+    (async () => { await sleep(800); await title(`${opts.fromName} takes the tram over the river...`, 2600); })(),
+  ]);
+  camFollow = () => ({ x: 20.5 * T, y: 7 * T });
+  await sleep(900);
+  scene.doorOpen = true;
+  await sleep(700);
   tevin.visible = true;
-  camFollow = center(tevin);
   await sleep(500);
+  await step(tevin, "down");
+  scene.doorOpen = false;
+  await sleep(500);
+  tevin.dir = "left"; await sleep(450);
+  tevin.dir = "right"; await sleep(450);
+  tevin.dir = "left"; await sleep(300);
+  camFollow = center(tevin);
   await walkTo(tevin, 12, 8);
   tevin.dir = "up";
   await sleep(1400);
