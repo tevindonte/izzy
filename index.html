@@ -42,6 +42,15 @@
     opacity: 0; transform: translateY(8px); transition: opacity 1s, transform 1s;
   }
   #go.show { opacity: 1; transform: none; }
+  #lock {
+    display: none; flex-direction: column; align-items: center; gap: 10px;
+    color: #ff87af; text-align: center; padding: 0 20px;
+    opacity: 0; transition: opacity 1s;
+  }
+  #lock.show { display: flex; opacity: 1; }
+  #lockIcon { font-size: clamp(30px, 8vw, 44px); animation: lockbob 2.4s ease-in-out infinite; }
+  @keyframes lockbob { 50% { transform: translateY(-5px); } }
+  #lockNote { color: #b9a3b3; font-size: clamp(13px, 3.2vw, 16px); }
   #fade {
     position: fixed; inset: 0; background: #151824; opacity: 0;
     pointer-events: none; transition: opacity 1.2s;
@@ -60,6 +69,10 @@
 <div id="ask">
   <div id="askText"></div>
   <button id="go">let's go</button>
+  <div id="lock">
+    <div id="lockIcon">&#128274;</div>
+    <div id="lockNote">not yet... stay right here, it'll open when it's time</div>
+  </div>
 </div>
 <div id="fade"></div>
 <div id="again">tap for a new bouquet</div>
@@ -71,6 +84,18 @@ const TO = params.get("to") ?? "izzy";
 const FROM = params.get("from") ?? "Tevin";
 const MESSAGE = params.get("msg") ?? `roses, made by hand, for ${TO}`;
 let seed = params.has("seed") ? parseInt(params.get("seed"), 10) : Math.floor(Math.random() * 1e6);
+
+// The story stays locked while lock.json says {"locked": true}. Open with ?key=rosebud to skip the lock.
+const BYPASS = params.get("key") === "rosebud";
+let locked = !BYPASS;
+async function checkLock() {
+  if (BYPASS) return false;
+  try {
+    const r = await fetch(`lock.json?t=${Date.now()}`, { cache: "no-store" });
+    locked = (await r.json()).locked !== false;
+  } catch (e) {}
+  return locked;
+}
 
 const PLACES = [
   [0.00, 0.13, "new york city \u00b7 12:04 am"],
@@ -707,7 +732,7 @@ const ctx = canvas.getContext("2d");
 const $ = (id) => document.getElementById(id);
 const FONT = "Menlo, Consolas, 'Courier New', monospace";
 
-let mode = params.has("skip") ? "bouquet" : "garden";  // garden -> ask -> bouquet
+let mode = params.has("skip") && BYPASS ? "bouquet" : "garden";  // garden -> ask -> bouquet
 let garden, bouquet, cols, rows, cw, chH, fs, offX, offY;
 let cam = 0, vel = 0, holding = false, last = performance.now(), bouquetStart = 0;
 let bouquetMessage = MESSAGE, bouquetOptions = { roses: true, fireworks: params.has("fireworks") };
@@ -782,9 +807,24 @@ function arrive() {
   $("ask").classList.add("show");
   setTimeout(() => {
     typeText($("askText"), `${FROM} wants to show you something`, 16, () => {
-      setTimeout(() => $("go").classList.add("show"), 400);
+      setTimeout(async () => {
+        if (await checkLock()) showLock();
+        else $("go").classList.add("show");
+      }, 400);
     });
   }, 1200);
+}
+
+function showLock() {
+  $("lock").classList.add("show");
+  $("go").style.display = "none";
+  const timer = setInterval(async () => {
+    if (await checkLock()) return;
+    clearInterval(timer);
+    $("lock").classList.remove("show");
+    $("go").style.display = "";
+    setTimeout(() => $("go").classList.add("show"), 50);
+  }, 20000);
 }
 
 function startStory(sceneNum) {
@@ -806,6 +846,7 @@ function startStory(sceneNum) {
 }
 
 $("go").addEventListener("click", () => {
+  if (locked) return;
   $("fade").style.opacity = 1;
   setTimeout(() => {
     startStory(1);
@@ -867,7 +908,7 @@ if (mode === "bouquet") {
 }
 layout();
 requestAnimationFrame(frame);
-if (params.has("story")) startStory(parseInt(params.get("story"), 10) || 1);
+if (params.has("story") && BYPASS) startStory(parseInt(params.get("story"), 10) || 1);
 </script>
 </body>
 </html>
